@@ -1,0 +1,227 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>Anony Notepad</title>
+  <style>
+    /* Hacker / terminal aesthetic */
+    :root{--bg:#020204;--panel:#04100a;--muted:#8aa88a;--accent:#39ff14;--glass:rgba(255,255,255,0.03)}
+    html,body{height:100%;margin:0;background:radial-gradient(circle at 10% 10%, rgba(57,255,20,0.02), transparent 10%),var(--bg);font-family: 'Source Code Pro', ui-monospace, SFMono-Regular, Menlo, Monaco, 'Courier New', monospace;color:var(--accent);}
+    /* optional subtle scanlines */
+    body::before{content:"";position:fixed;inset:0;pointer-events:none;background-image:linear-gradient(rgba(0,0,0,0.02) 50%, transparent 50%);background-size:100% 4px;mix-blend-mode:overlay}
+
+    .wrap{display:flex;flex-direction:column;height:100%;gap:10px;padding:16px}
+    header{display:flex;gap:12px;align-items:center}
+    .brand{font-weight:700;font-size:18px;letter-spacing:1px}
+    .toolbar{margin-left:auto;display:flex;gap:8px;align-items:center}
+
+    button{background:transparent;border:1px solid rgba(57,255,20,0.12);padding:8px 10px;border-radius:8px;cursor:pointer;color:var(--accent);backdrop-filter:blur(2px)}
+    button.small{padding:6px 8px;font-size:13px}
+    .pill{background:rgba(57,255,20,0.03);padding:6px 8px;border-radius:999px;font-size:13px;border:1px solid rgba(57,255,20,0.06)}
+
+    input,textarea{background:transparent;color:var(--accent);border:1px solid rgba(57,255,20,0.06);outline:none;padding:12px;border-radius:8px;font-family:inherit}
+    input::placeholder, textarea::placeholder{color:rgba(57,255,20,0.25)}
+
+    #title{font-size:16px}
+    textarea#note{flex:1;width:100%;resize:none;padding:18px;border-radius:10px;border:1px solid rgba(57,255,20,0.06);background:linear-gradient(180deg, rgba(0,0,0,0.25), rgba(0,0,0,0.35));min-height:380px;font-size:15px;line-height:1.45;white-space:pre-wrap;overflow:auto;}
+
+    /* faux terminal caret blink when textarea is empty + not focused */
+    .terminal-top{display:flex;align-items:center;gap:10px}
+    .led{width:10px;height:10px;border-radius:50%;box-shadow:0 0 8px rgba(57,255,20,0.3),inset 0 -1px 0 rgba(0,0,0,0.6);background:linear-gradient(180deg,#6bff55,#39ff14)}
+
+    .bottom{display:flex;align-items:center;gap:10px;font-size:13px}
+    .meta{color:var(--muted)}
+
+    /* matrix rain canvas sits behind content */
+    #matrix{position:fixed;right:0;bottom:0;left:0;top:0;z-index:0;opacity:0.06;pointer-events:none}
+    .content{position:relative;z-index:1;display:flex;flex-direction:column;height:100%}
+
+    /* neon glow for headings */
+    .brand{color:var(--accent);text-shadow:0 0 8px rgba(57,255,20,0.12)}
+
+    @media(max-width:640px){header{flex-direction:column;align-items:flex-start}.toolbar{margin-left:0;width:100%;justify-content:space-between}}
+  </style>
+</head>
+<body>
+  <canvas id="matrix"></canvas>
+  <div class="wrap content" id="app">
+    <header>
+      <div style="display:flex;align-items:center;gap:12px">
+        <div class="led" aria-hidden="true"></div>
+        <div class="brand">anon•notepad</div>
+        <div class="meta">— diddy style</div>
+      </div>
+
+      <div class="toolbar" role="toolbar" aria-label="notepad toolbar">
+        <button id="newBtn" class="small" title="Clear note (Ctrl/Cmd+K)">New</button>
+        <button id="downloadBtn" class="small" title="Download .txt (Ctrl/Cmd+S)">Download</button>
+        <button id="saveDiskBtn" class="small" title="Save using browser file picker (if supported)">Save to disk</button>
+        <label class="small" for="importFile" title="Import a .txt file"><input id="importFile" type="file" accept="text/*" style="display:none">Import</label>
+        <button id="clearBtn" class="small" title="Clear local copy">Clear local</button>
+        <label class="pill"><input id="autosaveToggle" type="checkbox" checked> Autosave</label>
+      </div>
+    </header>
+
+    <main style="display:flex;flex-direction:column;gap:8px;flex:1"> 
+      <input id="title" placeholder="unnamed.sh" />
+      <textarea id="note" spellcheck="false" placeholder="> enter commands or notes — saved locally"></textarea>
+    </main>
+
+    <div class="bottom">
+      <div style="display:flex;gap:12px;align-items:center">
+        <div class="pill" id="status">Saved</div>
+        <div class="meta" id="timestamp"></div>
+      </div>
+      <div style="margin-left:auto" class="meta">Shortcuts: <strong>Ctrl/Cmd+S</strong> download · <strong>Ctrl/Cmd+K</strong> new</div>
+    </div>
+
+    <details style="margin-top:8px;color:var(--muted)">
+      <summary>About / Privacy</summary>
+      <div style="margin-top:8px">This notepad stores data only in your browser's local storage (or files you save). It does not send your text anywhere. Clearing local storage or pressing "Clear local" will remove the stored copy.</div>
+    </details>
+  </div>
+
+<script>
+// Matrix rain background
+(function matrix(){
+  const canvas = document.getElementById('matrix');
+  const ctx = canvas.getContext('2d');
+  let w, h, cols, drops;
+  const letters = '01';
+  function resize(){
+    w = canvas.width = innerWidth;
+    h = canvas.height = innerHeight;
+    const fontSize = Math.max(10, Math.floor(Math.min(w, h) / 60));
+    cols = Math.floor(w / fontSize);
+    drops = Array(cols).fill(0);
+    ctx.font = fontSize + 'px monospace';
+  }
+  window.addEventListener('resize', resize);
+  resize();
+  function loop(){
+    ctx.fillStyle = 'rgba(0,0,0,0.05)';
+    ctx.fillRect(0,0,w,h);
+    ctx.fillStyle = 'rgba(57,255,20,0.85)';
+    for(let i=0;i<drops.length;i++){
+      const text = letters.charAt(Math.floor(Math.random()*letters.length));
+      const x = i * (w/cols);
+      ctx.fillText(text, x, drops[i]*12);
+      if(drops[i]*12 > h && Math.random()>0.975) drops[i]=0;
+      drops[i]++;
+    }
+    requestAnimationFrame(loop);
+  }
+  loop();
+})();
+
+// Core notepad logic
+(function(){
+  const STORAGE_KEY = 'anon-notepad-v1';
+  const $note = document.getElementById('note');
+  const $title = document.getElementById('title');
+  const $status = document.getElementById('status');
+  const $timestamp = document.getElementById('timestamp');
+  const $autosave = document.getElementById('autosaveToggle');
+  const $import = document.getElementById('importFile');
+
+  let saveTimer = null;
+  function setStatus(s){ $status.textContent = s; }
+  function setTimestamp(t){ $timestamp.textContent = t ? new Date(t).toLocaleString() : '' }
+
+  function load(){
+    try{
+      const raw = localStorage.getItem(STORAGE_KEY);
+      if(!raw) return;
+      const obj = JSON.parse(raw);
+      $title.value = obj.title || '';
+      $note.value = obj.text || '';
+      setStatus('Loaded');
+      setTimestamp(obj.updatedAt);
+    }catch(e){ console.warn('load failed', e); }
+  }
+
+  function save(){
+    const obj = { title: $title.value, text: $note.value, updatedAt: new Date().toISOString() };
+    localStorage.setItem(STORAGE_KEY, JSON.stringify(obj));
+    setStatus('Saved');
+    setTimestamp(obj.updatedAt);
+  }
+
+  function debouncedSave(){
+    if(!$autosave.checked) return;
+    setStatus('Saving...');
+    clearTimeout(saveTimer);
+    saveTimer = setTimeout(save, 600);
+  }
+
+  $note.addEventListener('input', debouncedSave);
+  $title.addEventListener('input', debouncedSave);
+
+  document.getElementById('newBtn').addEventListener('click', ()=>{
+    if(confirm('Clear editor and start new note?')){ $title.value='unnamed.sh'; $note.value=''; save(); }
+  });
+
+  document.getElementById('clearBtn').addEventListener('click', ()=>{
+    if(confirm('Remove local saved copy?')){ localStorage.removeItem(STORAGE_KEY); setStatus('Cleared'); setTimestamp(''); $title.value='unnamed.sh'; $note.value=''; }
+  });
+
+  // Download as .txt
+  document.getElementById('downloadBtn').addEventListener('click', ()=>{
+    const name = ($title.value || 'unnamed').replace(/[^a-z0-9-_\.]/gi,'_') + '.txt';
+    const blob = new Blob([ $title.value + '\n\n' + $note.value ], {type:'text/plain'});
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a'); a.href = url; a.download = name; document.body.appendChild(a); a.click(); a.remove(); URL.revokeObjectURL(url);
+    setStatus('Downloaded');
+    setTimestamp(new Date().toISOString());
+  });
+
+  // Save using File System Access API if available
+  document.getElementById('saveDiskBtn').addEventListener('click', async ()=>{
+    try{
+      if(window.showSaveFilePicker){
+        const handle = await showSaveFilePicker({suggestedName: ($title.value||'unnamed')+'.txt', types:[{description:'Text',accept:{'text/plain':['.txt']}}]});
+        const writable = await handle.createWritable();
+        await writable.write($title.value + '\n\n' + $note.value);
+        await writable.close();
+        setStatus('Saved to disk');
+        setTimestamp(new Date().toISOString());
+      } else {
+        // fallback to download
+        document.getElementById('downloadBtn').click();
+      }
+    }catch(e){ console.warn(e); setStatus('Save failed'); }
+  });
+
+  // Import file
+  $import.addEventListener('change', async (ev)=>{
+    const file = ev.target.files && ev.target.files[0];
+    if(!file) return;
+    const text = await file.text();
+    if(confirm('Replace current note with imported file content?')){
+      $note.value = text; save();
+    }
+    ev.target.value = '';
+  });
+
+  // Keyboard shortcuts
+  window.addEventListener('keydown', (e)=>{
+    const mod = e.ctrlKey || e.metaKey;
+    if(mod && e.key.toLowerCase() === 's'){
+      e.preventDefault(); document.getElementById('downloadBtn').click();
+    }
+    if(mod && e.key.toLowerCase() === 'k'){
+      e.preventDefault(); document.getElementById('newBtn').click();
+    }
+  });
+
+  // Initialize
+  load();
+  // ensure at least default title
+  if(!$title.value) $title.value = 'unnamed.sh';
+  // small UX: focus textarea
+  $note.focus();
+})();
+</script>
+</body>
+</html>
